@@ -256,12 +256,30 @@ Preise: 4–5 Spieler 65/35 %, 6–9 Spieler 50/30/20 %, 10–18 Spieler 45/27/1
 <div class="info-box" style="margin-bottom:20px;">
 Lieder für die Jukebox in der Virtual World. Spieler wählen sie dort aus und bezahlen mit ihren <strong>TNT-Coins</strong>; das Lied läuft dann für alle in der ganzen Welt.
 Erlaubt sind MP3, M4A, OGG und WAV bis 25 MB. Heisst die Datei "Interpret - Titel.mp3", werden Interpret und Titel automatisch übernommen.
-<strong>Nur Musik hochladen, die du öffentlich abspielen darfst</strong> (eigene oder lizenzfreie Stücke). Inaktive Lieder sind in der Jukebox unsichtbar.
+<strong>Nur Musik hochladen, die du öffentlich abspielen darfst</strong> (eigene oder lizenzfreie Stücke). Inaktive Lieder sind in der Jukebox unsichtbar.<br>
+<strong>Videos:</strong> MP4 oder WebM bis 50 MB hochladen, oder einen YouTube-Link eintragen. Videos laufen auf der grossen Wand in der Lounge (läuft gerade dein Twitch-Stream, hat dieser Vorrang). YouTube-Videos spielen in den anderen Räumen in einem kleinen Player am Bildschirmrand.
+Für Videos braucht es einmal <code>supabase-jukebox-video.sql</code>.
 </div>
 <div class="entry-card">
 <label>Lieder hochladen (mehrere möglich)</label>
 <input type="file" id="jukebox-files" accept="audio/*,.mp3,.m4a,.ogg,.wav" multiple onchange="uploadJukeboxFiles(event)">
 <div id="jukebox-upload-status" style="font-size:12px; color:var(--text-low); margin-top:6px;"></div>
+</div>
+<div class="entry-card">
+<label>Videos hochladen (MP4 oder WebM, mehrere möglich)</label>
+<input type="file" id="jukebox-videos" accept="video/mp4,video/webm,.mp4,.webm" multiple onchange="uploadJukeboxVideos(event)">
+<div id="jukebox-video-status" style="font-size:12px; color:var(--text-low); margin-top:6px;"></div>
+</div>
+<div class="entry-card">
+<label>YouTube-Video eintragen</label>
+<div class="entry-grid">
+<div style="grid-column:span 2;"><label>YouTube-Link</label><input id="jukebox-yt-link" placeholder="https://www.youtube.com/watch?v=… oder https://youtu.be/…" maxlength="300"></div>
+<div><label>Titel</label><input id="jukebox-yt-title" maxlength="80"></div>
+<div><label>Interpret</label><input id="jukebox-yt-artist" maxlength="80"></div>
+<div><label>Länge (mm:ss)</label><input id="jukebox-yt-length" placeholder="3:45" maxlength="6"></div>
+<div style="padding-top:20px;"><button class="btn-primary" onclick="addJukeboxYoutube()">Video hinzufügen</button></div>
+</div>
+<div id="jukebox-yt-status" style="font-size:12px; color:var(--text-low); margin-top:6px;"></div>
 </div>
 <div id="jukebox-list"></div>
 </div>
@@ -1659,10 +1677,110 @@ function renderJukeboxList(){
       + '<div><label>Titel</label><input maxlength="80" value="' + pEsc(t.title) + '" onchange="updateJukebox(' + i + ',\'title\',this.value.trim().slice(0,80)||\'Ohne Titel\')"></div>'
       + '<div><label>Interpret</label><input maxlength="80" value="' + pEsc(t.artist) + '" onchange="updateJukebox(' + i + ',\'artist\',this.value.trim().slice(0,80))"></div>'
       + '<div><label>Reihenfolge</label><input type="number" value="' + pEsc(t.sort_order) + '" onchange="updateJukebox(' + i + ',\'sort_order\',Number(this.value)||0)"></div>'
-      + '<div style="grid-column:span 2;"><label>Vorhören (' + jukeboxTime(t.duration_sec) + ')</label><audio controls preload="none" src="' + pEsc(t.file_url) + '" style="width:100%;"></audio></div>'
+      + '<div style="grid-column:span 2;"><label>' + (t.youtube_id ? 'YouTube-Video' : t.video_url ? 'Video' : 'Vorhören') + ' (' + jukeboxTime(t.duration_sec) + ')</label>' + jukeboxPreview(t) + '</div>'
       + '<div style="display:flex; align-items:center; gap:8px; padding-top:20px;"><input type="checkbox" id="jactive-' + i + '"' + (t.active ? ' checked' : '') + ' onchange="updateJukebox(' + i + ',\'active\',this.checked); renderJukeboxList();" style="width:auto;"><label for="jactive-' + i + '" style="margin-bottom:0; text-transform:none; font-size:13px; color:var(--text-hi);">Aktiv (in der Jukebox wählbar)</label></div>'
       + '</div><div class="entry-footer"><span class="id-tag">ID: ' + pEsc(t.id) + '</span><button class="btn-danger" onclick="removeJukebox(' + i + ')">Entfernen</button></div></div>';
   }).join('');
+}
+
+function jukeboxPreview(t){
+  if(t.youtube_id){
+    const link = 'https://www.youtube.com/watch?v=' + encodeURIComponent(t.youtube_id);
+    return '<a href="' + pEsc(link) + '" target="_blank" rel="noopener" style="display:flex; gap:10px; align-items:center; color:var(--text-hi);">'
+      + '<img src="https://i.ytimg.com/vi/' + pEsc(t.youtube_id) + '/mqdefault.jpg" alt="" style="width:160px; border-radius:6px;">'
+      + '<span>Auf YouTube ansehen ↗</span></a>';
+  }
+  if(t.video_url) return '<video controls preload="none" src="' + pEsc(t.video_url) + '" style="width:100%; max-height:240px; border-radius:6px; background:#000;"></video>';
+  return '<audio controls preload="none" src="' + pEsc(t.file_url) + '" style="width:100%;"></audio>';
+}
+
+/** Video-Kennung aus einem YouTube-Link (watch, youtu.be, live, shorts, embed). */
+function jukeboxYoutubeId(input){
+  let url;
+  try { url = new URL(/^https?:\/\//i.test(input) ? input : 'https://' + input); } catch(e){ return null; }
+  const host = url.hostname.toLowerCase().replace(/^(www\.|m\.|music\.)/, '');
+  const parts = url.pathname.split('/').filter(Boolean);
+  let id = null;
+  if(host === 'youtu.be') id = parts[0] || null;
+  else if(host === 'youtube.com' || host === 'youtube-nocookie.com'){
+    if(parts[0] === 'watch') id = url.searchParams.get('v');
+    else if(['live', 'shorts', 'embed', 'v'].includes(parts[0])) id = parts[1] || null;
+  }
+  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+}
+
+function jukeboxParseLength(text){
+  const m = String(text || '').trim().match(/^(\d{1,2}):([0-5]\d)$|^(\d{1,4})$/);
+  if(!m) return 0;
+  return m[3] ? Number(m[3]) : Number(m[1]) * 60 + Number(m[2]);
+}
+
+async function addJukeboxYoutube(){
+  const statusEl = document.getElementById('jukebox-yt-status');
+  const id = jukeboxYoutubeId(document.getElementById('jukebox-yt-link').value.trim());
+  const title = document.getElementById('jukebox-yt-title').value.trim().slice(0, 80);
+  const artist = document.getElementById('jukebox-yt-artist').value.trim().slice(0, 80);
+  const duration = jukeboxParseLength(document.getElementById('jukebox-yt-length').value);
+  if(!id){ statusEl.textContent = 'Das ist kein gültiger YouTube-Link.'; return; }
+  if(!title){ statusEl.textContent = 'Bitte einen Titel eintragen.'; return; }
+  if(duration < 5 || duration > 1200){ statusEl.textContent = 'Länge als mm:ss eintragen (5 Sekunden bis 20 Minuten).'; return; }
+  const entry = { title: title, artist: artist, youtube_id: id, file_url: null, file_path: null, duration_sec: duration, active: true, sort_order: JUKEBOX.length + 1 };
+  const { data, error } = await sb.from('jukebox_tracks').insert(entry).select().single();
+  if(error){ statusEl.textContent = 'Speichern fehlgeschlagen (supabase-jukebox-video.sql ausgeführt?).'; console.error(error); return; }
+  JUKEBOX.push(data);
+  renderJukeboxList();
+  ['jukebox-yt-link', 'jukebox-yt-title', 'jukebox-yt-artist', 'jukebox-yt-length'].forEach(function(f){ document.getElementById(f).value = ''; });
+  statusEl.textContent = '✓ Video "' + title + '" hinzugefügt.';
+  setStatus('✓ Jukebox aktualisiert (' + new Date().toLocaleTimeString() + ')');
+}
+
+/** Länge eines Videos im Browser bestimmen. */
+function jukeboxVideoDuration(file){
+  return new Promise(function(resolve){
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    const done = function(value){ URL.revokeObjectURL(url); resolve(value); };
+    video.preload = 'metadata';
+    video.onloadedmetadata = function(){ done(Number.isFinite(video.duration) ? Math.round(video.duration) : 0); };
+    video.onerror = function(){ done(0); };
+    video.src = url;
+  });
+}
+
+async function uploadJukeboxVideos(event){
+  const files = Array.from(event.target.files || []);
+  const statusEl = document.getElementById('jukebox-video-status');
+  const types = { mp4: 'video/mp4', webm: 'video/webm' };
+  const problems = [];
+  let ok = 0;
+  for(const file of files){
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const type = types[ext];
+    if(!type){ problems.push(file.name + ': nur MP4 oder WebM'); continue; }
+    if(file.size > 50 * 1024 * 1024){ problems.push(file.name + ': grösser als 50 MB'); continue; }
+    statusEl.textContent = 'Lade hoch: ' + file.name + ' …';
+    const duration = await jukeboxVideoDuration(file);
+    if(duration < 5 || duration > 1200){ problems.push(file.name + ': Länge nicht lesbar oder nicht zwischen 5 Sekunden und 20 Minuten'); continue; }
+    const path = 'videos/' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.' + ext;
+    const up = await sb.storage.from('jukebox').upload(path, file, { contentType: type, cacheControl: '31536000' });
+    if(up.error){ problems.push(file.name + ': Fehler beim Hochladen (' + up.error.message + ')'); console.error(up.error); continue; }
+    const publicUrl = sb.storage.from('jukebox').getPublicUrl(path).data.publicUrl;
+    const base = file.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim();
+    const parts = base.split(' - ');
+    const entry = {
+      title: (parts.length > 1 ? parts.slice(1).join(' - ') : base).slice(0, 80) || 'Ohne Titel',
+      artist: (parts.length > 1 ? parts[0] : '').slice(0, 80),
+      file_url: null, video_url: publicUrl, file_path: path, duration_sec: duration, active: true,
+      sort_order: JUKEBOX.length + 1
+    };
+    const { data, error } = await sb.from('jukebox_tracks').insert(entry).select().single();
+    if(error){ problems.push(file.name + ': hochgeladen, aber Speichern fehlgeschlagen (supabase-jukebox-video.sql ausgeführt?)'); console.error(error); await sb.storage.from('jukebox').remove([path]); continue; }
+    JUKEBOX.push(data); ok++;
+    renderJukeboxList();
+  }
+  event.target.value = '';
+  statusEl.textContent = ok + ' von ' + files.length + ' Video(s) hochgeladen.' + (problems.length ? ' Nicht geklappt: ' + problems.join('; ') + '.' : '');
+  setStatus('✓ Jukebox aktualisiert (' + new Date().toLocaleTimeString() + ')');
 }
 
 /** Länge der Datei im Browser bestimmen, damit die Welt weiss, wann das nächste Lied kommt. */
@@ -1729,7 +1847,7 @@ async function removeJukebox(index){
   setStatus('Lösche…');
   const { error } = await sb.from('jukebox_tracks').delete().eq('id', entry.id);
   if(error){ setStatus('Fehler beim Löschen.', true); console.error(error); return; }
-  const rm = await sb.storage.from('jukebox').remove([entry.file_path]);
+  const rm = entry.file_path ? await sb.storage.from('jukebox').remove([entry.file_path]) : { error: null };
   if(rm.error) console.error(rm.error);
   JUKEBOX.splice(index, 1);
   renderJukeboxList();
