@@ -10,6 +10,35 @@
       ],
       "destination": "https://tnt-zockt.ch/:path*",
       "permanent": true
+    },
+    {
+      "source": "/",
+      "destination": "https://virtual.tnt-zockt.ch/virtual/",
+      "permanent": false
+    },
+    {
+      "source": "/games.html",
+      "missing": [
+        {
+          "type": "query",
+          "key": "goto"
+        },
+        {
+          "type": "query",
+          "key": "logout"
+        },
+        {
+          "type": "query",
+          "key": "login"
+        }
+      ],
+      "destination": "https://virtual.tnt-zockt.ch/virtual/",
+      "permanent": false
+    },
+    {
+      "source": "/boutique.html",
+      "destination": "https://virtual.tnt-zockt.ch/virtual/",
+      "permanent": false
     }
   ],
   "rewrites": [

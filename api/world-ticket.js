@@ -39,7 +39,7 @@ function cors(req, res) {
 /** Rücksprung-Adresse für Mails der eigenen Konten: die Welt, aus der die Anfrage kommt. */
 function worldHome(req) {
   const origin = req.headers.origin;
-  return `${origin && ORIGINS.has(origin) ? origin : "https://152-67-91-74.sslip.io"}/virtual/`;
+  return `${origin && ORIGINS.has(origin) ? origin : "https://virtual.tnt-zockt.ch"}/virtual/`;
 }
 
 /**
