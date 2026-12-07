@@ -145,6 +145,14 @@ Um zu sehen, welche Seiten besucht werden, speichern wir bei jedem Seitenaufruf 
 Für Datenspeicherung und Login-Funktionen nutzen wir Supabase, gehostet in einem EU-Rechenzentrum. Wenn du dich über Twitch oder Kick einloggst, verarbeitet Supabase die dafür notwendigen Daten (z. B. Benutzername, Profilbild), die uns die jeweilige Plattform im Rahmen des Logins zur Verfügung stellt. Diese Daten werden verwendet, um dir z. B. deinen Community-Status oder Punktestand anzuzeigen.
 </p>
 
+<h2>Eigenes Konto der Virtual World</h2>
+<p>
+Wer kein Twitch oder Kick nutzt, kann für die TNT-Zockt Virtual World ein eigenes Konto erstellen. Dafür speichern wir: Benutzername (in der Welt für andere sichtbar), Vor- und Nachname, Wohnland, E-Mail-Adresse, Geburtsdatum sowie Zeitpunkt und Version der bestätigten Regeln. Das Passwort wird nur verschlüsselt (gehasht) bei Supabase gespeichert; wir können es nicht lesen.
+</p>
+<p>
+Zweck: Anmeldung, Alterskontrolle (Zutritt erst ab 18 Jahren), Durchsetzung der Regeln (Sperrung bei Regelverstössen) sowie Bestätigungs- und Passwort-Mails. Name, E-Mail und Geburtsdatum sind für andere Spieler nicht sichtbar und werden nicht weitergegeben. Die Daten bleiben gespeichert, solange das Konto besteht. Auf Wunsch löschen wir das Konto samt Angaben; eine Nachricht an die Adresse im Impressum genügt.
+</p>
+
 <h2>Externe Dienste</h2>
 <ul>
 <li><strong>Google Fonts:</strong> Schriftarten werden von den Servern von Google (fonts.googleapis.com) geladen. Dabei kann deine IP-Adresse an Google übertragen werden.</li>

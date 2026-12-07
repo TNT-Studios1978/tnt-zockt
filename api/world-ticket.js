@@ -1,6 +1,6 @@
 // Vercel Serverless Function
 // Stellt ein kurz gültiges, signiertes Ticket für die TNT-Zockt Virtual World aus.
-// Damit erscheint man dort mit dem Namen und Bild des Website-Logins (Twitch oder Kick).
+// Damit erscheint man dort mit dem Namen und Bild des Website-Logins (Twitch oder Kick) oder mit einem eigenen Konto der Welt.
 // Für Twitch-Konten steht die Abo-Stufe beim Kanal im Ticket (tier 0 bis 3, für die Abo-Skins).
 // Das Herkunftsland (country) steht ebenfalls drin: Die Welt sperrt damit das Internationale Casino für die Schweiz.
 //
@@ -13,6 +13,7 @@ import { subTierOf } from "./_lib/twitchSubs.js";
 import { ownedItems } from "./_lib/shop.js";
 import { worldSubsPage } from "./_lib/worldSubs.js";
 import { handleWorldCasinos } from "./_lib/worldCasinos.js";
+import { accountStillActive, handleWorldAccounts, playerFromAccount } from "./_lib/worldAccounts.js";
 
 const TICKET_SECONDS = 6 * 60 * 60;
 
@@ -35,15 +36,24 @@ function cors(req, res) {
   }
 }
 
-/** Twitch über Supabase. Name und Bild aus identity_data: diese Werte kann der Nutzer nicht selbst ändern. */
-async function twitchFromToken(token) {
+/** Rücksprung-Adresse für Mails der eigenen Konten: die Welt, aus der die Anfrage kommt. */
+function worldHome(req) {
+  const origin = req.headers.origin;
+  return `${origin && ORIGINS.has(origin) ? origin : "https://152-67-91-74.sslip.io"}/virtual/`;
+}
+
+/**
+ * Supabase-Login: Twitch (Name und Bild aus identity_data, diese Werte kann der Nutzer nicht selbst ändern),
+ * sonst ein eigenes Konto der Welt (world_accounts, z. B. nach dem Link in der Bestätigungsmail).
+ */
+async function playerFromToken(token) {
   const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
     headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY }
   });
   if (!r.ok) return null;
   const user = await r.json();
   const twitch = (user.identities || []).find((identity) => identity.provider === "twitch");
-  if (!twitch) return null;
+  if (!twitch) return playerFromAccount(user.id).catch((err) => (err && err.code === "banned" ? { banned: true } : null));
   const data = twitch.identity_data || {};
   const id = data.sub || data.provider_id || twitch.id;
   const name = data.preferred_username || data.nickname || data.name || data.user_name || "";
@@ -76,11 +86,21 @@ function countryOf(req) {
   return /^[A-Z]{2}$/.test(value) ? value : "";
 }
 
+/** Neues Ticket (6 Stunden) mit Abo-Stufe, Käufen und Land. */
+async function newTicket(req, player) {
+  const { tier, items } = await perksFor(player);
+  const exp = Math.floor(Date.now() / 1000) + TICKET_SECONDS;
+  const country = countryOf(req);
+  return { ticket: sign("world", { ...player, tier, items, country, exp }), exp, tier, items };
+}
+
 export default async function handler(req, res) {
   cors(req, res);
   if (req.method === "OPTIONS") return res.status(204).end();
   // /api/world-casinos und /api/world-casino-consent (Casino-Räume der Welt) laufen per Umleitung hier durch
   if (await handleWorldCasinos(req, res)) return;
+  // /api/world-account (eigene Konten: Registrierung, Anmeldung, Passwort) läuft per Umleitung hier durch
+  if (await handleWorldAccounts(req, res, { redirectTo: worldHome(req), issueTicket: (player) => newTicket(req, player) })) return;
   // /api/world-subs (Twitch-Abos verbinden) läuft per Umleitung hier durch
   if (req.method === "GET") return worldSubsPage(req, res);
   if (req.method !== "POST") return res.status(405).json({ error: "Nur POST erlaubt" });
@@ -95,7 +115,9 @@ export default async function handler(req, res) {
     if (renew) {
       const old = verify("world", renew[1]);
       if (!old) return res.status(401).json({ error: "Ticket abgelaufen" });
-      const player = { sub: old.sub, name: old.name, avatar: old.avatar || "", login: old.login };
+      // Eigene Konten: gesperrt heisst sofort kein neues Ticket mehr
+      if (String(old.sub).startsWith("user:") && !(await accountStillActive(old.sub))) return res.status(403).json({ error: "banned" });
+      const player = { sub: old.sub, name: old.name, avatar: old.avatar || "", login: old.login, ...(old.idv ? { idv: true } : {}) };
       const { tier, items } = await perksFor(player);
       // Land beim Erneuern frisch bestimmen (Reise, VPN)
       const country = countryOf(req);
@@ -104,18 +126,15 @@ export default async function handler(req, res) {
 
     let player = null;
     const match = /^Bearer\s+(.+)$/i.exec(auth);
-    if (match) player = await twitchFromToken(match[1]);
+    if (match) player = await playerFromToken(match[1]);
     else {
       // Kick: das signierte Sitzungszeichen aus kick-auth.
       const session = verify("kicks", (req.body || {}).kickSession);
       if (session) player = { sub: session.sub, name: session.name, avatar: session.avatar || "" };
     }
+    if (player && player.banned) return res.status(403).json({ error: "banned" });
     if (!player) return res.status(401).json({ error: "Nicht angemeldet" });
-
-    const { tier, items } = await perksFor(player);
-    const exp = Math.floor(Date.now() / 1000) + TICKET_SECONDS;
-    const country = countryOf(req);
-    return res.status(200).json({ ticket: sign("world", { ...player, tier, items, country, exp }), exp, tier, items });
+    return res.status(200).json(await newTicket(req, player));
   } catch (err) {
     return res.status(500).json({ error: "Ticket konnte nicht ausgestellt werden" });
   }

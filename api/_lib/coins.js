@@ -7,7 +7,7 @@ const SERVICE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
 // Neue Supabase-Schlüssel (sb_secret_...) sind keine JWTs und gehören nur in den
 // apikey-Header. Alte service_role-JWTs werden zusätzlich als Bearer mitgeschickt.
-function serviceHeaders(extra) {
+export function serviceHeaders(extra) {
   const h = { apikey: SERVICE_KEY, "Content-Type": "application/json", ...(extra || {}) };
   if (!SERVICE_KEY.startsWith("sb_")) h.Authorization = `Bearer ${SERVICE_KEY}`;
   return h;

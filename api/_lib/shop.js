@@ -48,7 +48,7 @@ export async function shopItems() {
 
 /** Gekaufte, nicht erstattete Artikel eines Spielers (sub wie im Welt-Ticket). */
 export async function ownedItems(sub) {
-  if (typeof sub !== "string" || !/^(twitch|kick):[A-Za-z0-9_-]{1,64}$/.test(sub)) return [];
+  if (typeof sub !== "string" || !/^(twitch|kick|user):[A-Za-z0-9_-]{1,64}$/.test(sub)) return [];
   try {
     const rows = await rest(`world_purchases?sub=eq.${encodeURIComponent(sub)}&status=eq.paid&select=item`);
     return [...new Set((rows || []).map((row) => row.item))];
