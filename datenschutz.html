@@ -137,7 +137,12 @@ Diese Website wird über Vercel gehostet. Beim Aufruf der Seite verarbeitet Verc
 
 <h2>Besucher-Statistik</h2>
 <p>
-Um zu sehen, welche Seiten besucht werden, speichern wir bei jedem Seitenaufruf anonymisiert die aufgerufene Seite sowie die verweisende Seite (Referrer) in unserer Datenbank (Supabase, siehe unten). Es werden dabei keine Namen, E-Mail-Adressen oder eindeutigen Nutzer-IDs gespeichert.
+Um zu sehen, welche Seiten besucht werden, speichern wir bei jedem Seitenaufruf anonymisiert die aufgerufene Seite, die verweisende Seite (Referrer) und das Herkunftsland in unserer Datenbank (Supabase, siehe unten). Es werden dabei keine Namen, E-Mail-Adressen oder eindeutigen Nutzer-IDs gespeichert.
+</p>
+<p>
+<strong>Virtual World (virtual.tnt-zockt.ch):</strong> Pro Besuch speichern wir Zeitpunkt, Dauer (der Browser meldet sich jede Minute), Herkunftsland, die Adresse der verweisenden Website (ohne Pfad) und eine zufällige Kennung, die dein Browser lokal ablegt (localStorage, Schlüssel «tnt-visitor»), damit wir wiederkehrende Besucher nur einmal zählen. Die IP-Adresse wird dafür nicht gespeichert; das Land ermittelt unser Hosting-Anbieter Vercel aus der Verbindung.
+Bist du angemeldet (Twitch, Kick oder eigenes Konto), speichern wir zum Besuch zusätzlich deinen Anzeigenamen, die Plattform und deine Abo-Stufe. So sehen wir, wer die Welt wie oft und wie lange besucht. Diese Angaben sieht nur TNT-Studios im Admin-Bereich.
+An Werbe- und Affiliate-Partner geben wir nur zusammengefasste Zahlen weiter (Anzahl Besucher und Besuche nach Tag und Land), nie Namen oder Kennungen. Rechtsgrundlage ist unser berechtigtes Interesse an der Auswertung und Finanzierung des Angebots. Die Daten werden gelöscht, sobald sie dafür nicht mehr nötig sind, spätestens nach 24 Monaten.
 </p>
 
 <h2>Datenbank &amp; Login (Supabase)</h2>

@@ -14,6 +14,7 @@ import { ownedItems } from "./_lib/shop.js";
 import { worldSubsPage } from "./_lib/worldSubs.js";
 import { handleWorldCasinos } from "./_lib/worldCasinos.js";
 import { accountStillActive, handleWorldAccounts, playerFromAccount } from "./_lib/worldAccounts.js";
+import { handleWorldVisits } from "./_lib/worldVisits.js";
 
 const TICKET_SECONDS = 6 * 60 * 60;
 
@@ -97,6 +98,8 @@ async function newTicket(req, player) {
 export default async function handler(req, res) {
   cors(req, res);
   if (req.method === "OPTIONS") return res.status(204).end();
+  // /api/world-visit (Besuche der Welt zählen) läuft per Umleitung hier durch
+  if (await handleWorldVisits(req, res, ORIGINS)) return;
   // /api/world-casinos und /api/world-casino-consent (Casino-Räume der Welt) laufen per Umleitung hier durch
   if (await handleWorldCasinos(req, res)) return;
   // /api/world-account (eigene Konten: Registrierung, Anmeldung, Passwort) läuft per Umleitung hier durch

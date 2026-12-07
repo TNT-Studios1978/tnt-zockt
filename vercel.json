@@ -57,6 +57,10 @@
     {
       "source": "/api/world-account",
       "destination": "/api/world-ticket?account=1"
+    },
+    {
+      "source": "/api/world-visit",
+      "destination": "/api/world-ticket?visit=1"
     }
   ]
 }

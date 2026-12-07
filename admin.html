@@ -323,31 +323,58 @@ Die Adressen der Domain <strong>tnt-zockt.ch</strong>. Alle drei Adressen werden
 
 <!-- VISITS TAB -->
 <div class="tab-panel" id="tab-visits">
-<div class="toolbar"><h2>Besucher-Historie</h2></div>
+<div class="toolbar">
+<h2>Besucher</h2>
+<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+<select id="visits-range" onchange="visitsRangeChanged()" style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg-1); color:var(--text-hi);">
+<option value="today">Heute</option>
+<option value="7" selected>Letzte 7 Tage</option>
+<option value="30">Letzte 30 Tage</option>
+<option value="month">Dieser Monat</option>
+<option value="lastmonth">Letzter Monat</option>
+<option value="custom">Eigener Zeitraum…</option>
+</select>
+<span id="visits-custom" style="display:none; gap:6px; align-items:center;">
+<input type="date" id="visits-from" style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg-1); color:var(--text-hi);"> bis <input type="date" id="visits-to" style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg-1); color:var(--text-hi);">
+</span>
+<button class="btn-ghost" onclick="loadVisits()">🔄 Aktualisieren</button>
+<button class="btn-ghost" onclick="downloadVisitsCsv()">📥 Auswertung herunterladen</button>
+</div>
+</div>
 <div class="info-box" style="margin-bottom:20px;">
-Es werden nur <strong>Seite, Zeitpunkt und Herkunft (Referrer)</strong> gespeichert — keine IP-Adressen oder andere persönlichen Daten.
+Besuche der <strong>Virtual World</strong> (virtual.tnt-zockt.ch) und Seitenaufrufe der restlichen <strong>Website</strong>. Gespeichert werden nur Land, Zeitpunkt, Dauer und eine zufällige Browser-Kennung, keine IP-Adressen.
+Die <strong>Auswertung</strong> (CSV für Excel) enthält nur Zahlen nach Tag und Land, keine Namen. So kannst du sie direkt an Affiliate-Partner weitergeben.
 </div>
 <div id="visits-stats" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-bottom:24px;"></div>
-<h2 style="font-size:16px; margin-bottom:10px;">Top-Länder</h2>
+<h2 style="font-size:16px; margin-bottom:10px;">Länder</h2>
 <div id="visits-countries" style="margin-bottom:24px;"></div>
-<div class="toolbar">
-<h2 style="font-size:16px;">Letzte Besuche</h2>
-<button class="btn-ghost" onclick="loadVisits()">🔄 Aktualisieren</button>
-</div>
+<h2 style="font-size:16px; margin-bottom:10px;">Pro Tag</h2>
+<div id="visits-days" style="margin-bottom:24px;"></div>
+<h2 style="font-size:16px; margin-bottom:10px;">Letzte Besuche</h2>
 <div id="visits-list"></div>
 </div>
 
 <!-- USERS TAB -->
 <div class="tab-panel" id="tab-users">
 <div class="toolbar">
-<h2>Nutzer & Chips</h2>
+<h2>Spieler &amp; Supporter</h2>
+<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+<select id="users-range" onchange="loadUsers()" style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg-1); color:var(--text-hi);">
+<option value="7">Letzte 7 Tage</option>
+<option value="30" selected>Letzte 30 Tage</option>
+<option value="90">Letzte 90 Tage</option>
+<option value="365">Letztes Jahr</option>
+<option value="all">Alles</option>
+</select>
 <button class="btn-ghost" onclick="loadUsers()">🔄 Aktualisieren</button>
 </div>
+</div>
 <div class="info-box" style="margin-bottom:20px;">
-Übersicht aller Spieler, die sich mit Twitch oder Kick eingeloggt haben, inkl. aktuellem TNT-Chips-Guthaben. Du kannst Chips direkt vergeben oder den Kontostand korrigieren.
+Rangliste der angemeldeten Spieler (Twitch, Kick, eigenes Konto): Wer war am häufigsten und am längsten in der Virtual World? Klick auf einen Namen zeigt den <strong>Verlauf</strong> seiner Besuche.
+Spieler, die sich nur auf der Website angemeldet haben, stehen unten. TNT-Chips kannst du wie bisher direkt vergeben oder korrigieren.
 </div>
 <div style="margin-bottom:16px;">
-<input type="text" id="user-search" placeholder="🔍 Nutzer suchen…" oninput="renderUserList()"
+<input type="text" id="user-search" placeholder="🔍 Spieler suchen…" oninput="renderUserList()"
   style="width:100%; max-width:340px; padding:10px 14px; border-radius:8px; border:1px solid var(--line); background:var(--bg-1); color:var(--text-hi); font-family:var(--body); font-size:14px;">
 </div>
 <div id="users-stats" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-bottom:24px;"></div>
@@ -508,78 +535,194 @@ async function loadAll(){
   setStatus('✓ Geladen (' + new Date().toLocaleTimeString() + ')');
 }
 
+/* ---------- BESUCHER (Welt + Website) ---------- */
+let VISITS_DATA = null;
+
+function visitsRangeChanged(){
+const custom = document.getElementById('visits-range').value === 'custom';
+document.getElementById('visits-custom').style.display = custom ? 'inline-flex' : 'none';
+if(custom){
+  const to = document.getElementById('visits-to'), from = document.getElementById('visits-from');
+  if(!to.value) to.value = new Date().toISOString().slice(0,10);
+  if(!from.value) from.value = new Date(Date.now() - 29*86400000).toISOString().slice(0,10);
+}
+loadVisits();
+}
+
+/** Zeitraum als [von, bis) in lokaler Zeit, mit Bezeichnung für die Auswertung. */
+function visitsRange(){
+const value = document.getElementById('visits-range').value;
+const now = new Date();
+const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+let from, to = new Date(startOfDay(now).getTime() + 86400000);
+if(value === 'today') from = startOfDay(now);
+else if(value === '7' || value === '30') from = new Date(to.getTime() - Number(value)*86400000);
+else if(value === 'month') from = new Date(now.getFullYear(), now.getMonth(), 1);
+else if(value === 'lastmonth'){ from = new Date(now.getFullYear(), now.getMonth()-1, 1); to = new Date(now.getFullYear(), now.getMonth(), 1); }
+else {
+  const f = document.getElementById('visits-from').value, t = document.getElementById('visits-to').value;
+  from = f ? new Date(f + 'T00:00:00') : new Date(to.getTime() - 30*86400000);
+  to = t ? new Date(new Date(t + 'T00:00:00').getTime() + 86400000) : to;
+}
+const label = from.toLocaleDateString('de-CH') + ' – ' + new Date(to.getTime() - 1).toLocaleDateString('de-CH');
+return { from, to, label };
+}
+
+/** Alle Zeilen im Zeitraum (Supabase liefert höchstens 1000 pro Abfrage). */
+async function fetchAllRows(table, columns, from, to){
+const rows = [];
+for(let start = 0; start < 200000; start += 1000){
+  const { data, error } = await sb.from(table).select(columns)
+    .gte('created_at', from.toISOString()).lt('created_at', to.toISOString())
+    .order('created_at', { ascending: false }).range(start, start + 999);
+  if(error) throw error;
+  rows.push(...data);
+  if(data.length < 1000) break;
+}
+return rows;
+}
+
+function dayKey(iso){
+const d = new Date(iso);
+return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+
+function formatDuration(seconds){
+seconds = Math.round(seconds || 0);
+if(seconds < 60) return seconds + ' s';
+const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60);
+return h ? h + ' h ' + m + ' min' : m + ' min';
+}
+
+function statCard(value, label, color){
+return `<div class="entry-card" style="text-align:center;">
+<div style="font-family:var(--display); font-size:26px; color:${color || 'var(--gold)'};">${value}</div>
+<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">${label}</div></div>`;
+}
+
+/** Zahlen für Zeitraum: gesamt, pro Land, pro Tag. */
+function summarizeVisits(world, site){
+const countries = {}, days = {};
+const entry = (map, key) => (map[key] ||= { visits: 0, visitors: new Set(), players: new Set(), seconds: 0, site: 0 });
+world.forEach(v => {
+  for(const e of [entry(countries, v.country || '??'), entry(days, dayKey(v.created_at))]){
+    e.visits++; e.visitors.add(v.visitor); e.seconds += v.seconds || 0;
+    if(v.player) e.players.add(v.player);
+  }
+});
+site.forEach(v => { entry(countries, v.country || '??').site++; entry(days, dayKey(v.created_at)).site++; });
+const visitors = new Set(world.map(v => v.visitor));
+const players = new Set(world.filter(v => v.player).map(v => v.player));
+const seconds = world.reduce((sum, v) => sum + (v.seconds || 0), 0);
+return { countries, days, visits: world.length, visitors: visitors.size, players: players.size, seconds, site: site.length };
+}
+
 async function loadVisits(){
 const statsEl = document.getElementById('visits-stats');
 const countriesEl = document.getElementById('visits-countries');
+const daysEl = document.getElementById('visits-days');
 const listEl = document.getElementById('visits-list');
 statsEl.innerHTML = '<p style="color:var(--text-low)">Lade…</p>';
-countriesEl.innerHTML = '';
-listEl.innerHTML = '';
-const { data, error } = await sb.from('visits').select('*').order('created_at', { ascending: false }).limit(500);
-if(error){
-statsEl.innerHTML = '';
-listEl.innerHTML = '<p style="color:#ff6b6b">Besucherdaten konnten nicht geladen werden.</p>';
-console.error(error);
-return;
+countriesEl.innerHTML = ''; daysEl.innerHTML = ''; listEl.innerHTML = '';
+const range = visitsRange();
+let world = [], site = [], worldMissing = false;
+try{
+  [world, site] = await Promise.all([
+    fetchAllRows('world_visits', 'created_at,visitor,country,seconds,player,name,platform,referrer', range.from, range.to).catch(e => { worldMissing = true; console.error(e); return []; }),
+    fetchAllRows('visits', 'created_at,country,page', range.from, range.to)
+  ]);
+}catch(e){
+  statsEl.innerHTML = '';
+  listEl.innerHTML = '<p style="color:#ff6b6b">Besucherdaten konnten nicht geladen werden.</p>';
+  console.error(e);
+  return;
 }
-const now = Date.now();
-const dayMs = 24*60*60*1000;
-const today = data.filter(v => now - new Date(v.created_at).getTime() < dayMs).length;
-const last7 = data.filter(v => now - new Date(v.created_at).getTime() < 7*dayMs).length;
-const total = data.length;
-const byPage = {};
-data.forEach(v => { byPage[v.page] = (byPage[v.page]||0) + 1; });
-const topPage = Object.entries(byPage).sort((a,b)=>b[1]-a[1])[0];
-statsEl.innerHTML = `
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:26px; color:var(--gold);">${today}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">Heute</div>
-</div>
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:26px; color:var(--gold);">${last7}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">Letzte 7 Tage</div>
-</div>
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:26px; color:var(--gold);">${total}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">Insgesamt (letzte 500)</div>
-</div>
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:18px; color:var(--cyan);">${topPage ? topPage[0] : '–'}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">Beliebteste Seite</div>
-</div>
-`;
-const byCountry = {};
-data.forEach(v => { const c = v.country || 'Unbekannt'; byCountry[c] = (byCountry[c]||0) + 1; });
-const countryEntries = Object.entries(byCountry).sort((a,b)=>b[1]-a[1]);
-const maxCount = countryEntries.length ? countryEntries[0][1] : 1;
-countriesEl.innerHTML = countryEntries.slice(0, 15).map(([country, count]) => {
-const pct = Math.round((count / maxCount) * 100);
-const pctOfTotal = total ? Math.round((count / total) * 100) : 0;
-return `
-<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">
-<div style="min-width:44px; font-family:var(--mono); font-weight:800; font-size:13px;">${country}</div>
-<div style="flex:1; background:var(--bg-2); border-radius:6px; overflow:hidden; height:20px; position:relative;">
-<div style="width:${pct}%; height:100%; background:linear-gradient(90deg, var(--cyan), var(--gold));"></div>
-</div>
-<div style="min-width:90px; text-align:right; font-family:var(--mono); font-size:12px; color:var(--text-low);">${count} (${pctOfTotal}%)</div>
-</div>`;
-}).join('') || '<p style="color:var(--text-low)">Noch keine Länderdaten.</p>';
-listEl.innerHTML = data.slice(0, 100).map(v => `
-<div class="entry-card" style="padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-<div style="font-family:var(--mono); font-size:12px; color:var(--text-hi);">${v.page}</div>
-<div style="font-size:11px; color:var(--text-low);">${v.referrer ? 'von ' + v.referrer : 'direkter Aufruf'}</div>
-<div style="font-family:var(--mono); font-size:11px; color:var(--gold); min-width:36px;">${v.country || '–'}</div>
+const sum = summarizeVisits(world, site);
+VISITS_DATA = { range, sum };
+statsEl.innerHTML =
+  statCard(sum.visitors, 'Besucher Welt (eindeutig)') +
+  statCard(sum.visits, 'Besuche Welt') +
+  statCard(sum.players, 'Angemeldete Spieler', 'var(--cyan)') +
+  statCard(sum.visits ? formatDuration(sum.seconds / sum.visits) : '–', 'Ø Dauer pro Besuch', 'var(--cyan)') +
+  statCard(Object.keys(sum.countries).filter(c => c !== '??').length, 'Länder', 'var(--cyan)') +
+  statCard(sum.site, 'Website-Aufrufe', 'var(--text-mid)');
+if(worldMissing) statsEl.innerHTML += '<p style="color:#ff6b6b; grid-column:1/-1;">Tabelle world_visits fehlt noch: supabase-world-visits.sql im SQL Editor ausführen.</p>';
+
+const countryRows = Object.entries(sum.countries).sort((a,b) => b[1].visitors.size - a[1].visitors.size || b[1].site - a[1].site);
+const maxVisitors = countryRows.length ? Math.max(1, countryRows[0][1].visitors.size) : 1;
+countriesEl.innerHTML = countryRows.length ? `
+<div class="entry-card" style="padding:10px 16px;">
+<div style="display:grid; grid-template-columns:60px 1fr 90px 90px 90px; gap:10px; font-size:11px; color:var(--text-low); text-transform:uppercase; margin-bottom:6px;">
+<div>Land</div><div></div><div style="text-align:right">Besucher</div><div style="text-align:right">Besuche</div><div style="text-align:right">Website</div></div>
+${countryRows.map(([country, e]) => `
+<div style="display:grid; grid-template-columns:60px 1fr 90px 90px 90px; gap:10px; align-items:center; margin-bottom:6px;">
+<div style="font-family:var(--mono); font-weight:800; font-size:13px;">${country === '??' ? '–' : esc(country)}</div>
+<div style="background:var(--bg-2); border-radius:6px; overflow:hidden; height:16px;"><div style="width:${Math.round(e.visitors.size / maxVisitors * 100)}%; height:100%; background:linear-gradient(90deg, var(--cyan), var(--gold));"></div></div>
+<div style="text-align:right; font-family:var(--mono); font-size:12px;">${e.visitors.size} <span style="color:var(--text-low)">(${sum.visitors ? Math.round(e.visitors.size / sum.visitors * 100) : 0}%)</span></div>
+<div style="text-align:right; font-family:var(--mono); font-size:12px;">${e.visits}</div>
+<div style="text-align:right; font-family:var(--mono); font-size:12px; color:var(--text-low);">${e.site}</div>
+</div>`).join('')}</div>` : '<p style="color:var(--text-low)">Keine Besuche in diesem Zeitraum.</p>';
+
+const dayRows = Object.entries(sum.days).sort((a,b) => b[0].localeCompare(a[0]));
+daysEl.innerHTML = dayRows.length ? `
+<div class="entry-card" style="padding:10px 16px;">
+<div style="display:grid; grid-template-columns:110px repeat(4, 1fr); gap:10px; font-size:11px; color:var(--text-low); text-transform:uppercase; margin-bottom:6px;">
+<div>Tag</div><div style="text-align:right">Besucher</div><div style="text-align:right">Besuche</div><div style="text-align:right">Spieler</div><div style="text-align:right">Website</div></div>
+${dayRows.map(([day, e]) => `
+<div style="display:grid; grid-template-columns:110px repeat(4, 1fr); gap:10px; font-family:var(--mono); font-size:12px; margin-bottom:4px;">
+<div>${new Date(day + 'T12:00:00').toLocaleDateString('de-CH', { weekday:'short', day:'2-digit', month:'2-digit', year:'numeric' })}</div>
+<div style="text-align:right">${e.visitors.size}</div><div style="text-align:right">${e.visits}</div><div style="text-align:right">${e.players.size}</div><div style="text-align:right; color:var(--text-low)">${e.site}</div>
+</div>`).join('')}</div>` : '';
+
+listEl.innerHTML = world.slice(0, 100).map(v => `
+<div class="entry-card" style="padding:10px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+<div style="font-weight:700; font-size:13px; min-width:150px;">${v.player ? esc(v.name || v.player) : '<span style="color:var(--text-low)">Gast</span>'}</div>
+<div style="font-size:11px; color:var(--text-low); min-width:160px;">${v.referrer ? 'von ' + esc(v.referrer) : 'direkter Aufruf'}</div>
+<div style="font-family:var(--mono); font-size:11px; color:var(--gold); min-width:36px;">${esc(v.country || '–')}</div>
+<div style="font-family:var(--mono); font-size:11px; color:var(--cyan); min-width:80px;">${formatDuration(v.seconds)}</div>
 <div style="font-family:var(--mono); font-size:11px; color:var(--text-low);">${new Date(v.created_at).toLocaleString('de-CH')}</div>
-</div>
-`).join('') || '<p style="color:var(--text-low)">Noch keine Besucher aufgezeichnet.</p>';
+</div>`).join('') || '<p style="color:var(--text-low)">Noch keine Besuche der Welt aufgezeichnet.</p>';
 }
 
-/* ---------- USERS (Logins, Punkte & Chips) ---------- */
+/** CSV für Excel (Semikolon, UTF-8 mit BOM): Zusammenfassung, Länder, Tage. Ohne Namen. */
+function downloadVisitsCsv(){
+if(!VISITS_DATA){ setStatus('Erst Besucher laden.', true); return; }
+const { range, sum } = VISITS_DATA;
+const line = cells => cells.map(c => { const t = String(c); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(';');
+const rows = [
+  ['TNT-Zockt Virtual World – Besucherstatistik'],
+  ['Zeitraum', range.label],
+  ['Erstellt', new Date().toLocaleString('de-CH')],
+  [],
+  ['Besucher Welt (eindeutig)', sum.visitors],
+  ['Besuche Welt', sum.visits],
+  ['Angemeldete Spieler', sum.players],
+  ['Durchschnittliche Dauer pro Besuch (Minuten)', sum.visits ? (sum.seconds / sum.visits / 60).toFixed(1) : 0],
+  ['Website-Aufrufe', sum.site],
+  [],
+  ['Land', 'Besucher Welt', 'Anteil %', 'Besuche Welt', 'Website-Aufrufe'],
+  ...Object.entries(sum.countries).sort((a,b) => b[1].visitors.size - a[1].visitors.size)
+    .map(([c, e]) => [c === '??' ? 'unbekannt' : c, e.visitors.size, sum.visitors ? (e.visitors.size / sum.visitors * 100).toFixed(1) : 0, e.visits, e.site]),
+  [],
+  ['Tag', 'Besucher Welt', 'Besuche Welt', 'Angemeldete Spieler', 'Website-Aufrufe'],
+  ...Object.entries(sum.days).sort((a,b) => a[0].localeCompare(b[0])).map(([d, e]) => [d, e.visitors.size, e.visits, e.players.size, e.site])
+];
+const blob = new Blob(['﻿' + rows.map(line).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+const a = document.createElement('a');
+a.href = URL.createObjectURL(blob);
+a.download = 'tnt-zockt-besucher-' + dayKey(range.from.toISOString()) + '-bis-' + dayKey(new Date(range.to.getTime() - 1).toISOString()) + '.csv';
+document.body.appendChild(a); a.click(); a.remove();
+setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ---------- SPIELER & SUPPORTER (Welt-Besuche, Logins, Punkte & Chips) ---------- */
 let USERS = [];
 let USERS_LOADED = false;
+let USER_OPEN = null;
 
 function platformInfo(platform){
 if(platform === 'kick') return { label: 'Kick', color: '#53fc18' };
+if(platform === 'konto') return { label: 'Eigenes Konto', color: 'var(--cyan)' };
 return { label: 'Twitch', color: '#9146FF' };
 }
 
@@ -588,81 +731,131 @@ const statsEl = document.getElementById('users-stats');
 const listEl = document.getElementById('users-list');
 statsEl.innerHTML = '<p style="color:var(--text-low)">Lade…</p>';
 listEl.innerHTML = '';
+const rangeValue = document.getElementById('users-range').value;
+const from = rangeValue === 'all' ? new Date('2020-01-01') : new Date(Date.now() - Number(rangeValue) * 86400000);
+const to = new Date(Date.now() + 86400000);
+let visits = [], visitsMissing = false;
 const [loginsRes, chipsRes] = await Promise.all([
-sb.from('user_logins').select('*').order('last_seen', { ascending: false }),
-sb.from('user_chips').select('*')
+  sb.from('user_logins').select('*').order('last_seen', { ascending: false }),
+  sb.from('user_chips').select('*'),
+  (async () => {
+    // Nur angemeldete Besuche
+    for(let start = 0; start < 200000; start += 1000){
+      const { data, error } = await sb.from('world_visits').select('created_at,seconds,country,player,name,platform,login,tier')
+        .not('player', 'is', null).gte('created_at', from.toISOString()).lt('created_at', to.toISOString())
+        .order('created_at', { ascending: false }).range(start, start + 999);
+      if(error){ visitsMissing = true; console.error(error); break; }
+      visits.push(...data);
+      if(data.length < 1000) break;
+    }
+  })()
 ]);
 if(loginsRes.error){
-statsEl.innerHTML = '';
-listEl.innerHTML = '<p style="color:#ff6b6b">Nutzerdaten konnten nicht geladen werden.</p>';
-console.error(loginsRes.error);
-return;
+  statsEl.innerHTML = '';
+  listEl.innerHTML = '<p style="color:#ff6b6b">Nutzerdaten konnten nicht geladen werden.</p>';
+  console.error(loginsRes.error);
+  return;
 }
 const chipsMap = {};
 (chipsRes.data || []).forEach(c => { chipsMap[c.twitch_login] = c.chips; });
-USERS = loginsRes.data.map(u => ({ ...u, chips: (u.login in chipsMap) ? chipsMap[u.login] : 1000 }));
+const logins = {};
+loginsRes.data.forEach(u => { logins[u.login] = u; });
+
+// Ein Eintrag pro Spieler der Welt
+const players = {};
+visits.forEach(v => {
+  const p = players[v.player] ||= { key: v.player, login: v.login, name: v.name, platform: v.platform, tier: 0, visits: 0, seconds: 0, days: new Set(), countries: {}, last: v.created_at, history: [] };
+  p.visits++; p.seconds += v.seconds || 0; p.days.add(dayKey(v.created_at));
+  if(v.country) p.countries[v.country] = (p.countries[v.country] || 0) + 1;
+  if(!p.login && v.login) p.login = v.login;
+  p.tier = Math.max(p.tier, v.tier || 0);
+  p.history.push(v);
+});
+const list = Object.values(players).map(p => {
+  const site = p.login ? logins[p.login] : null;
+  if(site) site._inWorld = true;
+  const country = Object.entries(p.countries).sort((a,b) => b[1]-a[1])[0];
+  return { ...p, days: p.days.size, country: country ? country[0] : '', avatar_url: site && site.avatar_url, points: site && site.points, points_alltime: site && site.points_alltime,
+    first_seen: site && site.first_seen, chips: p.login ? ((p.login in chipsMap) ? chipsMap[p.login] : (site ? 1000 : null)) : null };
+}).sort((a,b) => b.seconds - a.seconds || b.visits - a.visits);
+// Nur auf der Website angemeldet (noch nie in der Welt im Zeitraum)
+loginsRes.data.filter(u => !u._inWorld).forEach(u => list.push({
+  key: 'site:' + u.login, login: u.login, name: u.display_name || u.login, platform: u.platform, tier: 0, visits: 0, seconds: 0, days: 0, country: '',
+  last: u.last_seen, history: [], avatar_url: u.avatar_url, points: u.points, points_alltime: u.points_alltime, first_seen: u.first_seen,
+  chips: (u.login in chipsMap) ? chipsMap[u.login] : 1000, siteOnly: true
+}));
+USERS = list;
 USERS_LOADED = true;
-const totalUsers = USERS.length;
-const twitchCount = USERS.filter(u => u.platform === 'twitch').length;
-const kickCount = USERS.filter(u => u.platform === 'kick').length;
-const withPoints = USERS.filter(u => typeof u.points === 'number' && u.points > 0).length;
-statsEl.innerHTML = `
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:26px; color:var(--gold);">${totalUsers}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">Nutzer gesamt</div>
-</div>
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:22px; color:#9146FF;">${twitchCount}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">via Twitch</div>
-</div>
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:22px; color:#53fc18;">${kickCount}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">via Kick</div>
-</div>
-<div class="entry-card" style="text-align:center;">
-<div style="font-family:var(--display); font-size:22px; color:var(--cyan);">${withPoints}</div>
-<div style="font-size:11px; color:var(--text-low); text-transform:uppercase;">mit Punkten</div>
-</div>
-`;
+const active = list.filter(u => !u.siteOnly);
+statsEl.innerHTML =
+  statCard(active.length, 'Spieler in der Welt') +
+  statCard(formatDuration(active.reduce((s, u) => s + u.seconds, 0)), 'Zeit in der Welt', 'var(--cyan)') +
+  statCard(active.filter(u => u.tier > 0).length, 'mit Abo', '#9146FF') +
+  statCard(list.length, 'Spieler gesamt', 'var(--text-mid)');
+if(visitsMissing) statsEl.innerHTML += '<p style="color:#ff6b6b; grid-column:1/-1;">Tabelle world_visits fehlt noch: supabase-world-visits.sql im SQL Editor ausführen.</p>';
+renderUserList();
+}
+
+function toggleUserHistory(key){
+USER_OPEN = USER_OPEN === key ? null : key;
 renderUserList();
 }
 
 function renderUserList(){
 const listEl = document.getElementById('users-list');
 const query = (document.getElementById('user-search').value || '').toLowerCase();
-const filtered = USERS.filter(u => (u.display_name || u.login || '').toLowerCase().includes(query));
+const filtered = USERS.filter(u => String(u.name || u.login || '').toLowerCase().includes(query));
 if(!filtered.length){
-listEl.innerHTML = '<p style="color:var(--text-low)">Keine Nutzer gefunden.</p>';
-return;
+  listEl.innerHTML = '<p style="color:var(--text-low)">Keine Spieler gefunden.</p>';
+  return;
 }
+let rank = 0;
 listEl.innerHTML = filtered.map(u => {
 const p = platformInfo(u.platform);
-const name = u.display_name || u.login;
-return `
-<div class="entry-card" style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:14px 16px;">
-${u.avatar_url ? `<img src="${u.avatar_url}" alt="" style="width:36px; height:36px; border-radius:50%; object-fit:cover;">` : ''}
-<div style="min-width:150px;">
-<div style="font-weight:800; font-size:14px;">${name}</div>
-<div style="font-family:var(--mono); font-size:10px; color:${p.color};">● ${p.label}</div>
-</div>
-<div style="font-family:var(--mono); font-size:11px; color:var(--gold); min-width:110px;">
-⭐ ${typeof u.points === 'number' ? u.points : '–'} ${typeof u.points_alltime === 'number' ? '(Alltime: ' + u.points_alltime + ')' : ''}
-</div>
-<div style="font-family:var(--mono); font-size:10.5px; color:var(--text-low); min-width:190px;">
-Erstmals: ${u.first_seen ? new Date(u.first_seen).toLocaleDateString('de-CH') : '–'}<br>
-Zuletzt: ${u.last_seen ? new Date(u.last_seen).toLocaleString('de-CH') : '–'}
-</div>
-<div style="display:flex; align-items:center; gap:8px; margin-left:auto;">
+const name = esc(u.name || u.login || u.key);
+const open = USER_OPEN === u.key;
+const place = u.siteOnly ? '' : ++rank;
+const loginArg = u.login ? esc(JSON.stringify(u.login)) : '';
+const chips = u.login && u.chips !== null ? `
+<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
 <label style="font-size:11px; color:var(--text-low);">Chips:</label>
-<input type="number" value="${u.chips}" id="user-chips-${u.login}"
+<input type="number" value="${u.chips}" id="user-chips-${esc(u.login)}"
 style="width:100px; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:var(--bg-2); color:var(--text-hi); font-family:var(--mono); font-size:13px;">
-<button class="btn-ghost" style="padding:8px 12px; font-size:12px;" onclick="saveUserChips('${u.login}')">💾 Speichern</button>
+<button class="btn-ghost" style="padding:8px 12px; font-size:12px;" onclick="saveUserChips(${loginArg})">💾 Speichern</button>
+<button class="btn-ghost" style="padding:8px 10px; font-size:11px;" onclick="adjustUserChips(${loginArg}, 100)">+100</button>
+<button class="btn-ghost" style="padding:8px 10px; font-size:11px;" onclick="adjustUserChips(${loginArg}, 1000)">+1'000</button>
+<button class="btn-ghost" style="padding:8px 10px; font-size:11px;" onclick="adjustUserChips(${loginArg}, -100)">−100</button>
+</div>` : '';
+const history = open ? `
+<div style="flex-basis:100%; margin-top:10px; border-top:1px solid var(--line); padding-top:10px;">
+${u.history.length > 50 ? '<p style="color:var(--text-low); font-size:11px; margin-bottom:6px;">Letzte 50 von ' + u.history.length + ' Besuchen</p>' : ''}
+${u.history.length ? u.history.slice(0, 50).map(v => `
+<div style="display:flex; gap:16px; font-family:var(--mono); font-size:11.5px; margin-bottom:4px; flex-wrap:wrap;">
+<span style="min-width:150px;">${new Date(v.created_at).toLocaleString('de-CH')}</span>
+<span style="min-width:90px; color:var(--cyan);">${formatDuration(v.seconds)}</span>
+<span style="color:var(--gold);">${esc(v.country || '–')}</span>
+</div>`).join('') : '<p style="color:var(--text-low); font-size:12px;">Keine Besuche der Welt im gewählten Zeitraum.</p>'}
+${chips ? '<div style="margin-top:10px;">' + chips + '</div>' : ''}
+</div>` : '';
+return `
+<div class="entry-card" style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 16px; margin-bottom:10px;">
+<div style="font-family:var(--display); font-size:18px; color:var(--gold); min-width:30px; text-align:right;">${place}</div>
+${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="" style="width:34px; height:34px; border-radius:50%; object-fit:cover;">` : ''}
+<div style="min-width:170px; cursor:pointer;" onclick="toggleUserHistory(${esc(JSON.stringify(u.key))})">
+<div style="font-weight:800; font-size:14px;">${name} <span style="font-size:11px; color:var(--text-low);">${open ? '▲' : '▼'}</span></div>
+<div style="font-family:var(--mono); font-size:10px; color:${p.color};">● ${p.label}${u.tier ? ' · Abo Stufe ' + u.tier : ''}${u.country ? ' · ' + esc(u.country) : ''}</div>
 </div>
-<div style="display:flex; gap:6px;">
-<button class="btn-ghost" style="padding:8px 10px; font-size:11px;" onclick="adjustUserChips('${u.login}', 100)">+100</button>
-<button class="btn-ghost" style="padding:8px 10px; font-size:11px;" onclick="adjustUserChips('${u.login}', 1000)">+1'000</button>
-<button class="btn-ghost" style="padding:8px 10px; font-size:11px;" onclick="adjustUserChips('${u.login}', -100)">−100</button>
+<div style="font-family:var(--mono); font-size:11px; min-width:200px;">
+${u.siteOnly ? '<span style="color:var(--text-low)">nur Website</span>' : `<span style="color:var(--cyan)">${formatDuration(u.seconds)}</span> · ${u.visits} Besuche · ${u.days} Tage`}
 </div>
+<div style="font-family:var(--mono); font-size:11px; color:var(--gold); min-width:90px;">
+${typeof u.points === 'number' ? '⭐ ' + u.points : ''}
+</div>
+<div style="font-family:var(--mono); font-size:10.5px; color:var(--text-low); margin-left:auto;">
+Zuletzt: ${u.last ? new Date(u.last).toLocaleString('de-CH') : '–'}
+</div>
+${!open && u.siteOnly ? chips : ''}
+${history}
 </div>`;
 }).join('');
 }
