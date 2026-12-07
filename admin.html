@@ -125,6 +125,7 @@ main{ max-width:1100px; margin:0 auto; padding:32px 24px 100px; }
 <button class="tab-btn" data-tab="bjt" onclick="switchTab('bjt')">Black-Jack-Turnier</button>
 <button class="tab-btn" data-tab="slt" onclick="switchTab('slt')">Slot-Turnier</button>
 <button class="tab-btn" data-tab="boutique" onclick="switchTab('boutique')">Boutique</button>
+<button class="tab-btn" data-tab="rentals" onclick="switchTab('rentals')">Raummiete</button>
 </div>
 <a href="/virtual/?studio" target="_blank" rel="noopener" class="btn-ghost" style="padding:9px 16px; display:inline-block; text-decoration:none;" title="Trailer aus der Virtual World drehen und als Video exportieren (nur Moderatoren, in der Welt anmelden)">🎬 Trailer Studio</a>
 <a href="index.html" class="btn-ghost" style="padding:9px 16px; display:inline-block; text-decoration:none;">← Zur Website</a>
@@ -295,6 +296,20 @@ Erstattest du eine Zahlung in Stripe, wird der Artikel automatisch wieder gesper
 <div id="boutique-items"></div>
 <h3 style="margin:24px 0 8px;">Käufe <span id="boutique-total" style="font-weight:400; color:var(--text-low); font-size:14px;"></span></h3>
 <div id="boutique-purchases"></div>
+</div>
+
+<!-- RAUMMIETE TAB -->
+<div class="tab-panel" id="tab-rentals">
+<div class="toolbar"><h2>Raummiete Event-Arena (CHF)</h2>
+<select id="rentals-days" onchange="loadRentals()" style="width:auto;"><option value="30">Letzte 30 Tage</option><option value="90" selected>Letzte 90 Tage</option><option value="365">Letztes Jahr</option></select></div>
+<div class="info-box" style="margin-bottom:20px;">
+Mieten der Event-Arena, die mit Franken über <strong>Stripe</strong> bezahlt wurden (Mieten mit TNT-Coins erscheinen hier nicht).
+Ein Termin ist erst fest, wenn Stripe die Zahlung bestätigt; unbezahlt fällt er nach 30 Minuten weg.
+<strong>Rückerstattungen löst du selbst in Stripe aus</strong> (Link «In Stripe öffnen»), danach hier auf «Erstattet» tippen.
+Fällig wird eine Erstattung bei Absage durch den Mieter bis 48 Stunden vorher, bei Abbruch durch einen Moderator oder wenn ein Turnier den Termin verdrängt.
+</div>
+<div id="rentals-stats" style="margin-bottom:12px; color:var(--text-low); font-size:14px;"></div>
+<div id="rentals-list"></div>
 </div>
 
 <!-- PARTNER TAB -->
@@ -506,6 +521,7 @@ function switchTab(name){
   if(name === 'bjt') loadBjt();
   if(name === 'slt') loadSlt();
   if(name === 'boutique') loadBoutique();
+  if(name === 'rentals') loadRentals();
 }
 
 function uid(prefix){ return prefix + '-' + Math.random().toString(36).slice(2,8); }
@@ -2049,6 +2065,54 @@ async function removeJukebox(index){
 
 /* ---------- BOUTIQUE ---------- */
 let BOUTIQUE = [];
+
+async function loadRentals(){
+  const days = Number(document.getElementById('rentals-days').value) || 90;
+  const res = await sb.rpc('admin_world_rentals', { p_days: days });
+  const list = document.getElementById('rentals-list');
+  if(res.error){ console.error(res.error); list.innerHTML = '<p style="color:#ff6b6b">Raummiete konnte nicht geladen werden (Migration 0028_rental_chf.sql ausgeführt?).</p>'; return; }
+  const rows = res.data || [];
+  const chf = function(c){ return 'CHF ' + (Number(c || 0) / 100).toFixed(2); };
+  const paid = rows.filter(function(r){ return r.chf_paid_at; });
+  const open = rows.filter(function(r){ return r.refund_due_cents > 0 && !r.refund_done_at; });
+  const sum = paid.reduce(function(t, r){ return t + Number(r.chf_cents || 0) - (r.refund_done_at ? Number(r.refund_due_cents || 0) : 0); }, 0);
+  document.getElementById('rentals-stats').innerHTML = paid.length + ' bezahlte Mieten, ' + esc(chf(sum)) + ' nach Erstattungen (vor Stripe-Gebühren)'
+    + (open.length ? ' · <strong style="color:#ffb020">' + open.length + ' Erstattung' + (open.length > 1 ? 'en' : '') + ' offen</strong>' : '');
+  if(!rows.length){ list.innerHTML = '<p style="color:var(--text-low)">Noch keine Mieten mit Franken.</p>'; return; }
+  const statusText = { booked: 'gebucht', active: 'läuft', ended: 'beendet', failed: 'ausgefallen', cancelled: 'abgesagt' };
+  const fmt = function(d){ return d ? new Date(d).toLocaleString('de-CH', { dateStyle: 'short', timeStyle: 'short' }) : ''; };
+  list.innerHTML = '<table style="width:100%; border-collapse:collapse; font-size:13px;"><tr style="text-align:left; color:var(--text-low);"><th>Termin</th><th>Mieter</th><th>Dauer</th><th>Betrag</th><th>Zahlung</th><th>Status</th><th>Erstattung</th></tr>'
+    + rows.map(function(r){
+      let pay;
+      if(r.chf_paid_at) pay = 'bezahlt ' + esc(fmt(r.chf_paid_at)) + (r.payer_email ? '<br><span style="color:var(--text-low)">' + esc(r.payer_email) + '</span>' : '');
+      else if(r.status === 'booked' && r.pay_until && new Date(r.pay_until) > new Date()) pay = 'offen bis ' + esc(fmt(r.pay_until));
+      else pay = '<span style="color:var(--text-low)">nicht bezahlt</span>';
+      if(r.stripe_payment) pay += '<br><a href="https://dashboard.stripe.com/payments/' + encodeURIComponent(r.stripe_payment) + '" target="_blank" rel="noopener">In Stripe öffnen</a>';
+      let refund = '';
+      if(r.refund_due_cents > 0){
+        refund = esc(chf(r.refund_due_cents)) + (r.refund_reason ? '<br><span style="color:var(--text-low)">' + esc(r.refund_reason) + '</span>' : '');
+        refund += r.refund_done_at ? '<br>✓ erstattet ' + esc(fmt(r.refund_done_at))
+          : '<br><button class="btn-ghost" style="padding:4px 10px; margin-top:4px;" onclick="rentalRefundDone(\'' + esc(r.id) + '\')">Erstattet</button>';
+      }
+      const faded = !r.chf_paid_at && r.status !== 'booked';
+      return '<tr style="border-top:1px solid rgba(255,255,255,.08); vertical-align:top;' + (faded ? 'opacity:.55;' : '') + '">'
+        + '<td>' + esc(fmt(r.starts_at)) + '</td>'
+        + '<td>' + esc(r.name) + '<br><span style="color:var(--text-low)">' + esc(r.user_id) + '</span></td>'
+        + '<td>' + esc(r.minutes) + ' Min.</td>'
+        + '<td>' + esc(chf(r.chf_cents)) + '</td>'
+        + '<td>' + pay + '</td>'
+        + '<td>' + esc(statusText[r.status] || r.status) + (r.ended_by ? '<br><span style="color:var(--text-low)">' + esc(r.ended_by) + '</span>' : '') + '</td>'
+        + '<td>' + refund + '</td></tr>';
+    }).join('') + '</table>';
+}
+
+async function rentalRefundDone(id){
+  if(!confirm('Hast du die Rückerstattung in Stripe ausgelöst? Dann als erstattet markieren.')) return;
+  const res = await sb.rpc('admin_rental_refund_done', { p_id: id });
+  if(res.error){ console.error(res.error); setStatus('Konnte nicht markiert werden.', true); return; }
+  setStatus('Als erstattet markiert.');
+  loadRentals();
+}
 
 async function loadBoutique(){
   const [items, buys] = await Promise.all([
