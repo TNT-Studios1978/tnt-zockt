@@ -53,7 +53,7 @@ async function playerFromToken(token, req) {
   if (!r.ok) return null;
   const user = await r.json();
   const twitch = (user.identities || []).find((identity) => identity.provider === "twitch");
-  if (!twitch) return playerFromAccount(user.id, req).catch((err) => (err && (err.code === "banned" || err.code === "blocked") ? { banned: err.code } : null));
+  if (!twitch) return playerFromAccount(user.id, req).catch((err) => (err && err.status === 403 ? { banned: err.code } : null));
   const data = twitch.identity_data || {};
   const id = data.sub || data.provider_id || twitch.id;
   const name = data.preferred_username || data.nickname || data.name || data.user_name || "";

@@ -58,8 +58,16 @@ async function auth(path, { method = "POST", body, token, admin = false } = {}) 
 
 async function accountByUser(userId) {
   if (!UUID.test(String(userId || ""))) return null;
-  const rows = await rest(`world_accounts?user_id=eq.${userId}&select=user_id,username,country,birthdate,banned_at,id_verified_at&limit=1`);
+  const base = `world_accounts?user_id=eq.${userId}&limit=1&select=user_id,username,country,birthdate,banned_at,id_verified_at`;
+  // review_status kommt aus supabase-world-account-review.sql; fehlt die Spalte noch, ohne Prüf-Status weiter
+  const rows = await rest(`${base},review_status`).catch(() => rest(base));
   return rows && rows[0] ? rows[0] : null;
+}
+
+/** Konto wartet auf Freigabe (Antrag nach IP-Sperre) oder wurde abgelehnt: kein Ticket. */
+function checkReview(account) {
+  if (account.review_status === "pending") throw new AccountError(403, "review-pending");
+  if (account.review_status === "rejected") throw new AccountError(403, "review-rejected");
 }
 
 /* ---------- Sperre über die IP-Adresse (gegen neue Konten nach einer Sperre) ---------- */
@@ -117,29 +125,31 @@ async function samePersonBanned(fullName, birthdate) {
 
 /**
  * Spieler fürs Welt-Ticket aus einem Supabase-Konto mit Eintrag in world_accounts, sonst null.
- * Wirft bei gesperrten Konten (403 banned) und bei Anmeldung von einer gesperrten IP (403 blocked).
+ * Wirft bei gesperrten Konten (403 banned), Konten in Prüfung (review-pending/-rejected) und bei Anmeldung von einer
+ * gesperrten IP (403 blocked). Verifizierte Konten (von TNT freigegeben, id_verified_at) betrifft die IP-Sperre nicht.
  * Mit req wird die IP geprüft und zum Konto gemerkt.
  */
 export async function playerFromAccount(userId, req) {
   const account = await accountByUser(userId);
   if (!account) return null;
   if (account.banned_at) throw new AccountError(403, "banned");
+  checkReview(account);
   // Doppelt hält besser: das Alter auch bei jeder Anmeldung prüfen
   if ((ageOf(account.birthdate) ?? 0) < MIN_AGE) throw new AccountError(403, "too-young");
   if (req) {
     const hash = ipHash(req);
-    if (await ipBlocked(hash)) throw new AccountError(403, "blocked");
+    if (!account.id_verified_at && (await ipBlocked(hash))) throw new AccountError(403, "blocked");
     await rememberIp(account.user_id, hash);
   }
   return { sub: `user:${account.user_id}`, name: account.username, avatar: "", idv: Boolean(account.id_verified_at) };
 }
 
-/** Beim Erneuern eines Tickets: Konto noch da, nicht gesperrt und nicht von einer gesperrten IP? */
+/** Beim Erneuern eines Tickets: Konto noch da, nicht gesperrt, nicht in Prüfung und (unverifiziert) nicht von einer gesperrten IP? */
 export async function accountStillActive(sub, req) {
   const userId = String(sub || "").replace(/^user:/, "");
   const account = await accountByUser(userId);
-  if (!account || account.banned_at) return false;
-  return !(await ipBlocked(ipHash(req)));
+  if (!account || account.banned_at || account.review_status) return false;
+  return Boolean(account.id_verified_at) || !(await ipBlocked(ipHash(req)));
 }
 
 async function register(body, redirectTo, req) {
@@ -164,8 +174,13 @@ async function register(body, redirectTo, req) {
   if (taken && taken.length) throw new AccountError(409, "username-taken");
 
   // Gesperrt: keine neuen Konten von derselben IP und nicht für dieselbe Person (Name und Geburtsdatum)
+  // Mit «Aufhebung beantragen» entsteht das Konto trotzdem, wartet aber auf Freigabe durch TNT (review_status pending).
   const hash = ipHash(req);
-  if ((await ipBlocked(hash)) || (await samePersonBanned(fullName, birthdate))) throw new AccountError(403, "blocked");
+  let review = null;
+  if ((await ipBlocked(hash)) || (await samePersonBanned(fullName, birthdate))) {
+    if (body.requestUnblock !== true) throw new AccountError(403, "blocked");
+    review = { review_status: "pending", review_message: text(body.unblockMessage, 500), review_requested_at: new Date().toISOString() };
+  }
 
   const signup = await auth(`signup?redirect_to=${encodeURIComponent(redirectTo)}`, {
     body: { email, password: body.password, data: { world_username: username } }
@@ -187,7 +202,7 @@ async function register(body, redirectTo, req) {
     await rest("world_accounts", {
       method: "POST",
       prefer: "return=minimal",
-      body: { user_id: user.id, username, full_name: fullName, country, birthdate, rules_version: RULES_VERSION }
+      body: { user_id: user.id, username, full_name: fullName, country, birthdate, rules_version: RULES_VERSION, ...(review || {}) }
     });
   } catch (err) {
     // Benutzername inzwischen vergeben (gleichzeitige Anmeldung): angelegtes Konto wieder entfernen
@@ -195,6 +210,7 @@ async function register(body, redirectTo, req) {
     throw new AccountError(409, "username-taken");
   }
   await rememberIp(user.id, hash);
+  if (review) return { status: "review-requested" };
   // Ohne E-Mail-Bestätigung (in Supabase ausgeschaltet) ist man gleich angemeldet
   return signup.data.access_token ? { status: "ready" } : { status: "check-mail" };
 }
@@ -210,7 +226,8 @@ async function emailFor(login) {
   return found.ok && typeof found.data.email === "string" ? found.data.email : "";
 }
 
-async function login(body, req) {
+/** Benutzername/E-Mail und Passwort prüfen. Liefert die Konto-ID und meldet die Supabase-Sitzung gleich wieder ab. */
+async function checkPassword(body) {
   const email = await emailFor(body.login);
   const password = typeof body.password === "string" ? body.password.slice(0, 200) : "";
   if (!email || !password) throw new AccountError(401, "wrong-login");
@@ -222,11 +239,32 @@ async function login(body, req) {
     throw new AccountError(401, "wrong-login");
   }
   // Die Supabase-Sitzung wird nicht gebraucht (gespielt wird mit dem Welt-Ticket)
-  const player = await playerFromAccount(result.data.user && result.data.user.id, req).finally(() =>
-    auth("logout?scope=local", { token: result.data.access_token }).catch(() => undefined)
-  );
+  await auth("logout?scope=local", { token: result.data.access_token }).catch(() => undefined);
+  return result.data.user && result.data.user.id;
+}
+
+async function login(body, req) {
+  const player = await playerFromAccount(await checkPassword(body), req);
   if (!player) throw new AccountError(403, "no-account");
   return player;
+}
+
+/**
+ * Bestehendes Konto, das wegen einer gesperrten IP nicht mehr hinein kommt: Aufhebung beantragen (mit Passwort).
+ * Das Konto wartet dann auf Freigabe durch TNT (Ausweis prüfen, dann id_verified_at setzen und review_status leeren).
+ */
+async function requestUnblock(body) {
+  const account = await accountByUser(await checkPassword(body));
+  if (!account) throw new AccountError(403, "no-account");
+  if (account.banned_at) throw new AccountError(403, "banned");
+  if (account.review_status === "rejected") throw new AccountError(403, "review-rejected");
+  if (account.id_verified_at) throw new AccountError(409, "already-verified");
+  await rest(`world_accounts?user_id=eq.${account.user_id}`, {
+    method: "PATCH",
+    prefer: "return=minimal",
+    body: { review_status: "pending", review_message: text(body.unblockMessage, 500), review_requested_at: new Date().toISOString() }
+  });
+  return { status: "review-requested" };
 }
 
 async function reset(body, redirectTo) {
@@ -267,6 +305,7 @@ export async function handleWorldAccounts(req, res, { redirectTo, issueTicket })
     if (body.action === "register") res.status(200).json(await register(body, redirectTo, req));
     else if (body.action === "login") res.status(200).json(await issueTicket(await login(body, req)));
     else if (body.action === "reset") res.status(200).json(await reset(body, redirectTo));
+    else if (body.action === "unblock") res.status(200).json(await requestUnblock(body));
     else if (body.action === "password") res.status(200).json(await issueTicket(await newPassword(body, req)));
     else res.status(400).json({ error: "action" });
   } catch (err) {
