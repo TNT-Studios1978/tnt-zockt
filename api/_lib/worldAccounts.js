@@ -11,6 +11,7 @@
 // Die Angaben stehen in world_accounts (nur mit dem Server-Schlüssel lesbar). Gesperrte Konten (banned_at)
 // bekommen kein Ticket mehr, auch nicht beim Erneuern. Ausweis-Prüfung (id_verified_at) ist für die Casino-Räume.
 
+import { createHmac } from "node:crypto";
 import { SUPABASE_URL, SUPABASE_ANON_KEY, rest, serviceHeaders } from "./coins.js";
 
 /** Version des Regel-Hinweises bei der Registrierung. Bei einer Textänderung erhöhen (auch in der Welt). */
@@ -61,27 +62,87 @@ async function accountByUser(userId) {
   return rows && rows[0] ? rows[0] : null;
 }
 
+/* ---------- Sperre über die IP-Adresse (gegen neue Konten nach einer Sperre) ---------- */
+
+/** IP des Besuchers (Vercel setzt x-real-ip und x-forwarded-for), sonst "". */
+function clientIp(req) {
+  const headers = (req && req.headers) || {};
+  const value = String(headers["x-real-ip"] || String(headers["x-forwarded-for"] || "").split(",")[0] || "").trim();
+  return value.length <= 64 ? value : "";
+}
+
+/**
+ * Fingerabdruck der IP (HMAC mit dem Ticket-Geheimnis): Die Adresse selbst wird nie gespeichert.
+ * IPv6: nur die ersten 64 Bit (ein Anschluss bekommt meist einen ganzen Block). "" ohne IP oder Geheimnis.
+ */
+export function ipHash(req) {
+  const secret = (process.env.WORLD_TICKET_SECRET || "").trim();
+  let ip = clientIp(req);
+  if (!ip || secret.length < 32) return "";
+  if (ip.includes(":")) ip = ip.toLowerCase().split(":").slice(0, 4).join(":") + "::/64";
+  return createHmac("sha256", secret).update(`ip:${ip}`).digest("base64url");
+}
+
+/** Wurde von dieser IP schon ein gesperrtes Konto benutzt? Dann keine Registrierung und keine Anmeldung (ohne Zeitlimit). */
+async function ipBlocked(hash) {
+  if (!hash) return false;
+  // Fehlt die Tabelle (SQL noch nicht ausgeführt) oder klemmt die Datenbank: Anmeldung nicht blockieren
+  const rows = await rest(
+    `world_account_ips?ip_hash=eq.${encodeURIComponent(hash)}&select=user_id,world_accounts!inner(banned_at)&world_accounts.banned_at=not.is.null&limit=1`
+  ).catch(() => null);
+  return Boolean(rows && rows.length);
+}
+
+/** IP-Fingerabdruck zum Konto merken (erste und letzte Nutzung). Fehler stören die Anmeldung nicht. */
+async function rememberIp(userId, hash) {
+  if (!hash || !UUID.test(String(userId || ""))) return;
+  await rest("world_account_ips?on_conflict=user_id,ip_hash", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=minimal",
+    body: { user_id: userId, ip_hash: hash, last_seen: new Date().toISOString() }
+  }).catch(() => undefined);
+}
+
+/** Name zum Vergleichen: klein, ohne Akzente, Leerzeichen und Bindestriche. */
+function nameKey(value) {
+  return String(value || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z]/g, "");
+}
+
+/** Gibt es ein gesperrtes Konto mit gleichem Namen und Geburtsdatum? */
+async function samePersonBanned(fullName, birthdate) {
+  const rows = await rest(`world_accounts?birthdate=eq.${birthdate}&banned_at=not.is.null&select=full_name&limit=50`);
+  const key = nameKey(fullName);
+  return Boolean(key && (rows || []).some((row) => nameKey(row.full_name) === key));
+}
+
 /**
  * Spieler fürs Welt-Ticket aus einem Supabase-Konto mit Eintrag in world_accounts, sonst null.
- * Wirft bei gesperrten Konten (403 banned).
+ * Wirft bei gesperrten Konten (403 banned) und bei Anmeldung von einer gesperrten IP (403 blocked).
+ * Mit req wird die IP geprüft und zum Konto gemerkt.
  */
-export async function playerFromAccount(userId) {
+export async function playerFromAccount(userId, req) {
   const account = await accountByUser(userId);
   if (!account) return null;
   if (account.banned_at) throw new AccountError(403, "banned");
   // Doppelt hält besser: das Alter auch bei jeder Anmeldung prüfen
   if ((ageOf(account.birthdate) ?? 0) < MIN_AGE) throw new AccountError(403, "too-young");
+  if (req) {
+    const hash = ipHash(req);
+    if (await ipBlocked(hash)) throw new AccountError(403, "blocked");
+    await rememberIp(account.user_id, hash);
+  }
   return { sub: `user:${account.user_id}`, name: account.username, avatar: "", idv: Boolean(account.id_verified_at) };
 }
 
-/** Beim Erneuern eines Tickets: Konto noch da und nicht gesperrt? */
-export async function accountStillActive(sub) {
+/** Beim Erneuern eines Tickets: Konto noch da, nicht gesperrt und nicht von einer gesperrten IP? */
+export async function accountStillActive(sub, req) {
   const userId = String(sub || "").replace(/^user:/, "");
   const account = await accountByUser(userId);
-  return Boolean(account && !account.banned_at);
+  if (!account || account.banned_at) return false;
+  return !(await ipBlocked(ipHash(req)));
 }
 
-async function register(body, redirectTo) {
+async function register(body, redirectTo, req) {
   const username = text(body.username, 40);
   const fullName = text(body.name, 120).replace(/\s+/g, " ");
   const country = text(body.country, 2).toUpperCase();
@@ -101,6 +162,10 @@ async function register(body, redirectTo) {
 
   const taken = await rest(`world_accounts?username_lower=eq.${encodeURIComponent(username.toLowerCase())}&select=user_id&limit=1`);
   if (taken && taken.length) throw new AccountError(409, "username-taken");
+
+  // Gesperrt: keine neuen Konten von derselben IP und nicht für dieselbe Person (Name und Geburtsdatum)
+  const hash = ipHash(req);
+  if ((await ipBlocked(hash)) || (await samePersonBanned(fullName, birthdate))) throw new AccountError(403, "blocked");
 
   const signup = await auth(`signup?redirect_to=${encodeURIComponent(redirectTo)}`, {
     body: { email, password: body.password, data: { world_username: username } }
@@ -129,6 +194,7 @@ async function register(body, redirectTo) {
     await auth(`admin/users/${user.id}`, { method: "DELETE", admin: true }).catch(() => undefined);
     throw new AccountError(409, "username-taken");
   }
+  await rememberIp(user.id, hash);
   // Ohne E-Mail-Bestätigung (in Supabase ausgeschaltet) ist man gleich angemeldet
   return signup.data.access_token ? { status: "ready" } : { status: "check-mail" };
 }
@@ -144,7 +210,7 @@ async function emailFor(login) {
   return found.ok && typeof found.data.email === "string" ? found.data.email : "";
 }
 
-async function login(body) {
+async function login(body, req) {
   const email = await emailFor(body.login);
   const password = typeof body.password === "string" ? body.password.slice(0, 200) : "";
   if (!email || !password) throw new AccountError(401, "wrong-login");
@@ -155,9 +221,10 @@ async function login(body) {
     if (result.status === 429) throw new AccountError(429, "rate-limit");
     throw new AccountError(401, "wrong-login");
   }
-  const player = await playerFromAccount(result.data.user && result.data.user.id);
   // Die Supabase-Sitzung wird nicht gebraucht (gespielt wird mit dem Welt-Ticket)
-  await auth("logout?scope=local", { token: result.data.access_token }).catch(() => undefined);
+  const player = await playerFromAccount(result.data.user && result.data.user.id, req).finally(() =>
+    auth("logout?scope=local", { token: result.data.access_token }).catch(() => undefined)
+  );
   if (!player) throw new AccountError(403, "no-account");
   return player;
 }
@@ -168,7 +235,7 @@ async function reset(body, redirectTo) {
   return { status: "check-mail" };
 }
 
-async function newPassword(body) {
+async function newPassword(body, req) {
   const token = text(body.token, 4000);
   const problem = passwordProblem(body.password, body.password2);
   if (problem) throw new AccountError(400, problem);
@@ -179,8 +246,7 @@ async function newPassword(body) {
     const message = String(changed.data.msg || changed.data.error_code || "");
     throw new AccountError(400, /same/i.test(message) ? "password-same" : "password-weak");
   }
-  const player = await playerFromAccount(user.data.id);
-  await auth("logout?scope=local", { token }).catch(() => undefined);
+  const player = await playerFromAccount(user.data.id, req).finally(() => auth("logout?scope=local", { token }).catch(() => undefined));
   if (!player) throw new AccountError(403, "no-account");
   return player;
 }
@@ -198,10 +264,10 @@ export async function handleWorldAccounts(req, res, { redirectTo, issueTicket })
   }
   const body = req.body && typeof req.body === "object" ? req.body : {};
   try {
-    if (body.action === "register") res.status(200).json(await register(body, redirectTo));
-    else if (body.action === "login") res.status(200).json(await issueTicket(await login(body)));
+    if (body.action === "register") res.status(200).json(await register(body, redirectTo, req));
+    else if (body.action === "login") res.status(200).json(await issueTicket(await login(body, req)));
     else if (body.action === "reset") res.status(200).json(await reset(body, redirectTo));
-    else if (body.action === "password") res.status(200).json(await issueTicket(await newPassword(body)));
+    else if (body.action === "password") res.status(200).json(await issueTicket(await newPassword(body, req)));
     else res.status(400).json({ error: "action" });
   } catch (err) {
     if (err instanceof AccountError) {

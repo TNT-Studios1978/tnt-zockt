@@ -46,14 +46,14 @@ function worldHome(req) {
  * Supabase-Login: Twitch (Name und Bild aus identity_data, diese Werte kann der Nutzer nicht selbst ändern),
  * sonst ein eigenes Konto der Welt (world_accounts, z. B. nach dem Link in der Bestätigungsmail).
  */
-async function playerFromToken(token) {
+async function playerFromToken(token, req) {
   const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
     headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY }
   });
   if (!r.ok) return null;
   const user = await r.json();
   const twitch = (user.identities || []).find((identity) => identity.provider === "twitch");
-  if (!twitch) return playerFromAccount(user.id).catch((err) => (err && err.code === "banned" ? { banned: true } : null));
+  if (!twitch) return playerFromAccount(user.id, req).catch((err) => (err && (err.code === "banned" || err.code === "blocked") ? { banned: err.code } : null));
   const data = twitch.identity_data || {};
   const id = data.sub || data.provider_id || twitch.id;
   const name = data.preferred_username || data.nickname || data.name || data.user_name || "";
@@ -116,7 +116,7 @@ export default async function handler(req, res) {
       const old = verify("world", renew[1]);
       if (!old) return res.status(401).json({ error: "Ticket abgelaufen" });
       // Eigene Konten: gesperrt heisst sofort kein neues Ticket mehr
-      if (String(old.sub).startsWith("user:") && !(await accountStillActive(old.sub))) return res.status(403).json({ error: "banned" });
+      if (String(old.sub).startsWith("user:") && !(await accountStillActive(old.sub, req))) return res.status(403).json({ error: "banned" });
       const player = { sub: old.sub, name: old.name, avatar: old.avatar || "", login: old.login, ...(old.idv ? { idv: true } : {}) };
       const { tier, items } = await perksFor(player);
       // Land beim Erneuern frisch bestimmen (Reise, VPN)
@@ -126,13 +126,13 @@ export default async function handler(req, res) {
 
     let player = null;
     const match = /^Bearer\s+(.+)$/i.exec(auth);
-    if (match) player = await playerFromToken(match[1]);
+    if (match) player = await playerFromToken(match[1], req);
     else {
       // Kick: das signierte Sitzungszeichen aus kick-auth.
       const session = verify("kicks", (req.body || {}).kickSession);
       if (session) player = { sub: session.sub, name: session.name, avatar: session.avatar || "" };
     }
-    if (player && player.banned) return res.status(403).json({ error: "banned" });
+    if (player && player.banned) return res.status(403).json({ error: player.banned });
     if (!player) return res.status(401).json({ error: "Nicht angemeldet" });
     return res.status(200).json(await newTicket(req, player));
   } catch (err) {
